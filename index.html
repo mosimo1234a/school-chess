@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>우리반 공식 체스 플랫폼 (Neo Edition)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <!-- Chess.js (룰 엔진) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+    <!-- Socket.io Client -->
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <style>
+        /* Toss 스타일 부드러운 폰트 및 그림자 정의 */
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: #f2f4f6; }
+        .toss-card { background: #ffffff; border-radius: 24px; box-shadow: 0 8px 24px rgba(0,0,0,0.04); }
+        .toss-btn { border-radius: 14px; transition: all 0.2s ease; }
+        .toss-btn:active { transform: scale(0.97); }
+        
+        /* Chess.com Neo 스타일 기물 매핑 정의 */
+        .piece { width: 100%; height: 100%; background-size: contain; background-repeat: no-repeat; background-position: center; cursor: grab; }
+        .piece:active { cursor: grabbing; }
+        /* Chess.com Neo 스타일 공식 CDN 에셋 파싱 */
+        .p-wP { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/wp.png'); }
+        .p-wR { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/wr.png'); }
+        .p-wN { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/wn.png'); }
+        .p-wB { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/wb.png'); }
+        .p-wQ { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/wq.png'); }
+        .p-wK { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/wk.png'); }
+        .p-bP { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/bp.png'); }
+        .p-bR { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/br.png'); }
+        .p-bN { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/bn.png'); }
+        .p-bB { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/bb.png'); }
+        .p-bQ { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/bq.png'); }
+        .p-bK { background-image: url('https://images.chesscomfiles.com/chess-themes/pieces/neo/150/bk.png'); }
+    </style>
+</head>
+<body class="text-gray-900 min-h-screen flex flex-col items-center justify-start p-4">
+
+    <!-- 상단 네비게이션 헤더 -->
+    <header class="w-full max-w-5xl flex justify-between items-center py-4 px-6 toss-card mb-6">
+        <h1 class="text-xl font-bold text-blue-600 tracking-tight">♟️ Class Chess</h1>
+        <div id="user-profile" class="hidden flex items-center gap-4">
+            <span id="profile-info" class="font-medium text-gray-700"></span>
+            <button onclick="logout()" class="toss-btn bg-gray-100 hover:bg-gray-200 text-gray-600 px-4 py-2 text-sm font-semibold">로그아웃</button>
+        </div>
+    </header>
+
+    <main class="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- 1단계: 인증 및 대기실 (왼쪽 / 상단 패널) -->
+        <section class="lg:col-span-1 flex flex-col gap-6">
+            <!-- 로그인/회원가입 카드 -->
+            <div id="auth-panel" class="toss-card p-6">
+                <h2 class="text-lg font-bold mb-4">반 학생 인증</h2>
+                <div class="space-y-3">
+                    <input type="text" id="username" placeholder="학번 이름 (예: 60101김대원)" class="w-full p-3 border border-gray-200 rounded-xl focus:outline-none focus:border-blue-500">
+                    <input type="password" id="password" placeholder="비밀번호" class="w-full p-3 border border-gray-200 rounded-xl focus:outline-none focus:border-blue-500">
+                    <div class="grid grid-cols-2 gap-2">
+                        <button onclick="handleAuth('login')" class="toss-btn bg-blue-500 hover:bg-blue-600 text-white p-3 font-semibold">로그인</button>
+                        <button onclick="handleAuth('register')" class="toss-btn bg-gray-100 hover:bg-gray-200 text-gray-700 p-3 font-semibold">회원가입</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 대국 매칭 패널 -->
+            <div id="lobby-panel" class="toss-card p-6 hidden">
+                <h2 class="text-lg font-bold mb-4">대국 제어실</h2>
+                <div class="space-y-3">
+                    <button onclick="createRoom()" class="toss-btn w-full bg-blue-500 hover:bg-blue-600 text-white p-3 font-semibold">새로운 대국 방 만들기</button>
+                    <div class="flex gap-2">
+                        <input type="text" id="room-input" placeholder="방 코드 입력" class="w-full p-3 border border-gray-200 rounded-xl focus:outline-none">
+                        <button onclick="joinRoom()" class="toss-btn bg-gray-800 hover:bg-gray-900 text-white px-5 font-semibold">입장</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 실시간 랭킹 시스템 -->
+            <div class="toss-card p-6 overflow-hidden">
+                <h2 class="text-lg font-bold mb-3 flex justify-between items-center">
+                    <span>🏆 실시간 반 랭킹</span>
+                    <span class="text-xs text-gray-400 font-normal">Elo Rating</span>
+                </h2>
+                <div class="overflow-y-auto max-h-[300px]">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="text-xs text-gray-400 border-b border-gray-100">
+                                <th class="pb-2">순위</th>
+                                <th class="pb-2">이름</th>
+                                <th class="pb-2 text-right">레이팅</th>
+                            </tr>
+                        </thead>
+                        <tbody id="leaderboard-rows" class="text-sm">
+                            <!-- 실시간 데이터 삽입 위치 -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- 운영자 전용 제어판 -->
+            <div id="admin-panel" class="toss-card p-6 border-2 border-blue-100 bg-blue-50/30 hidden">
+                <h2 class="text-md font-bold text-blue-700 mb-3">🛠️ 운영자 전용 권한 제어판</h2>
+                <div class="space-y-2">
+                    <input type="text" id="admin-target" placeholder="수정할 학생 이름" class="w-full p-2 text-sm border border-gray-200 rounded-xl bg-white">
+                    <input type="number" id="admin-score" placeholder="설정할 레이팅 점수" class="w-full p-2 text-sm border border-gray-200 rounded-xl bg-white">
+                    <button onclick="submitAdminAdjust()" class="toss-btn w-full bg-blue-600 text-white p-2 text-sm font-semibold">점수 즉시 반영</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2단계: 메인 체스 경기장 (오른쪽 / 하단 패널) -->
+        <section class="lg:col-span-2 flex flex-col items-center">
+            <div class="toss-card p-6 w-full flex flex-col items-center justify-center">
+                <div id="game-status" class="mb-4 text-center text-sm font-semibold text-gray-500 bg-gray-50 px-4 py-2 rounded-full">
+                    로그인 후 대국을 시작해 주세요.
+                </div>
+                
+                <!-- Chessboard Container (Toss Style Custom) -->
+                <div id="board" class="grid grid-cols-8 grid-rows-8 w-full max-w-[500px] aspect-square border-4 border-gray-800 rounded-xl overflow-hidden shadow-inner bg-amber-50">
+                    <!-- JS로 64개의 스퀘어가 다이내믹하게 삽입됩니다. -->
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        // 배포한 백엔드 서버 URL (Render 또는 내부 서버 환경 주소로 변경 가능)
+        const SERVER_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' 
+            ? 'http://localhost:3000' 
+            : 'https://school-chess-fc7g.onrender.com'; // <-- 여기에 실제 Render 백엔드 주소를 입력하세요.
+
+        let socket;
+        let chess = new Chess();
+        let myToken = null;
+        let myUsername = null;
+        let currentRoom = null;
+        let myColor = null; // 'w' or 'b'
+        let selectedSquare = null;
+
+        // 웹 페이지 초기 로드
+        window.onload = function() {
+            initSocket();
+            buildBoard();
+        };
+
+        function initSocket() {
+            socket = io(SERVER_URL);
+
+            socket.on('leaderboard', (data) => {
+                renderLeaderboard(data);
+            });
+
+            socket.on('room-joined', ({ roomId, color, fen }) => {
+                currentRoom = roomId;
+                myColor = color;
+                chess.load(fen);
+                document.getElementById('game-status').innerText = `대국방 [ ${roomId} ] 입장 완료 - 당신은 [ ${color === 'w' ? '백진영' : '흑진영'} ] 입니다.`;
+                updateBoardUI();
+            });
+
+            socket.on('move-broadcast', (fen) => {
+                chess.load(fen);
+                updateBoardUI();
+                checkGameEnd();
+            });
+
+            socket.on('game-over', ({ winner, newRatings }) => {
+                alert(`게임 종료! 승자: ${winner}`);
+                document.getElementById('game-status').innerText = `게임 종료! 승자: ${winner}`;
+            });
+
+            socket.on('error-msg', (msg) => { alert(msg); });
+        }
+
+        // 인증 처리 (로그인 / 회원가입)
+        async function handleAuth(type) {
+            const usernameInput = document.getElementById('username').value.trim();
+            const passwordInput = document.getElementById('password').value;
+
+            if(!usernameInput || !passwordInput) return alert("학번 이름과 비밀번호를 입력해 주세요.");
+
+            try {
+                const res = await fetch(`${SERVER_URL}/api/auth/${type}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: usernameInput, password: passwordInput })
+                });
+                const data = await res.json();
+                
+                if(!res.ok) throw new Error(data.message);
+
+                myToken = data.token;
+                myUsername = data.username;
+                
+                // 로그인 상태 전환 UI
+                document.getElementById('auth-panel').classList.add('hidden');
+                document.getElementById('lobby-panel').classList.remove('hidden');
+                document.getElementById('user-profile').classList.remove('hidden');
+                document.getElementById('profile-info').innerText = `${myUsername} (${data.rating}점)`;
+                document.getElementById('game-status').innerText = "대기실 입장 완료. 대국을 생성하거나 코드를 입력하세요.";
+
+                // 운영자(대원) 계정 접속시 어드민 패널 개방
+                if(myUsername.includes("운영자") || myUsername.includes("김대원")) {
+                    document.getElementById('admin-panel').classList.remove('hidden');
+                }
+
+            } catch (err) {
+                alert(err.message);
+            }
+        }
+
+        function logout() {
+            location.reload();
+        }
+
+        // 방 제어 함수군
+        function createRoom() {
+            if(!myToken) return;
+            const roomId = Math.random().toString(36).substring(2, 7).toUpperCase();
+            socket.emit('create-room', { roomId, token: myToken });
+        }
+
+        function joinRoom() {
+            const roomId = document.getElementById('room-input').value.trim().toUpperCase();
+            if(!roomId) return alert("방 코드를 입력하세요.");
+            socket.emit('join-room', { roomId, token: myToken });
+        }
+
+        // 운영자 수동 순위 및 레이팅 변동 반영
+        async function submitAdminAdjust() {
+            const target = document.getElementById('admin-target').value.trim();
+            const score = parseInt(document.getElementById('admin-score').value);
+            if(!target || isNaN(score)) return alert("정확한 대상 이름과 점수를 입력하세요.");
+
+            try {
+                const res = await fetch(`${SERVER_URL}/api/admin/adjust`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': myToken },
+                    body: JSON.stringify({ targetUsername: target, newRating: score })
+                });
+                const data = await res.json();
+                if(!res.ok) throw new Error(data.message);
+                alert("운영자 권한으로 레이팅 점수가 정상 반영되었습니다.");
+            } catch(err) {
+                alert(err.message);
+            }
+        }
+
+        // 렌더링 엔진: 8x8 체스판 그리기
+        function buildBoard() {
+            const boardEl = document.getElementById('board');
+            boardEl.innerHTML = '';
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const squareEl = document.createElement('div');
+                    squareEl.classList.add('w-full', 'h-full', 'flex', 'items-center', 'justify-center', 'relative');
+                    // Chess.com 특유의 차분한 라이트그린 2색 격자 스타일 테마 구현
+                    const isLight = (r + c) % 2 === 0;
+                    squareEl.style.backgroundColor = isLight ? '#eeeed2' : '#769656';
+                    
+                    const squareName = String.fromCharCode(97 + c) + (8 - r);
+                    squareEl.dataset.square = squareName;
+                    squareEl.onclick = () => handleSquareClick(squareName);
+                    
+                    boardEl.appendChild(squareEl);
+                }
+            }
+        }
+
+        // 체스판 UI 상태 전면 리프레시 업데이트
+        function updateBoardUI() {
+            const squares = document.querySelectorAll('[data-square]');
+            squares.forEach(sq => {
+                const sqName = sq.dataset.square;
+                sq.innerHTML = ''; // 기존 말 초기화
+                
+                // 선택 이펙트 초기화
+                sq.style.boxShadow = 'none';
+                if(selectedSquare === sqName) {
+                    sq.style.boxShadow = 'inset 0 0 0 4px #3b82f6';
+                }
+
+                const piece = chess.get(sqName);
+                if (piece) {
+                    const pieceEl = document.createElement('div');
+                    pieceEl.classList.add('piece', `p-${piece.color}${piece.type.toUpperCase()}`);
+                    sq.appendChild(pieceEl);
+                }
+            });
+        }
+
+        // 마우스 클릭 방식 제어 로직 (터치 스크린 디벗 환경 고려 최적화)
+        function handleSquareClick(square) {
+            if (!currentRoom || myColor !== chess.turn()) return;
+
+            if (selectedSquare === null) {
+                const piece = chess.get(square);
+                if (piece && piece.color === myColor) {
+                    selectedSquare = square;
+                    updateBoardUI();
+                }
+            } else {
+                // 수 이동 실행 시도
+                const move = chess.move({
+                    from: selectedSquare,
+                    to: square,
+                    promotion: 'q' // 폰 프로모션 자동 퀸 고정
+                });
+
+                if (move) {
+                    updateBoardUI();
+                    socket.emit('make-move', { roomId: currentRoom, fen: chess.fen(), token: myToken });
+                    checkGameEnd();
+                }
+                selectedSquare = null;
+                updateBoardUI();
+            }
+        }
+
+        function checkGameEnd() {
+            if (chess.game_over()) {
+                let winner = '드루 (무승부)';
+                if (chess.in_checkmate()) {
+                    winner = chess.turn() === 'w' ? '흑진영 (Black)' : '백진영 (White)';
+                }
+                socket.emit('game-over-signal', { roomId: currentRoom, winner, token: myToken });
+            }
+        }
+
+        function renderLeaderboard(list) {
+            const tbody = document.getElementById('leaderboard-rows');
+            tbody.innerHTML = '';
+            list.forEach((user, index) => {
+                const tr = document.createElement('tr');
+                tr.classList.add('border-b', 'border-gray-50', 'hover:bg-gray-50/50');
+                tr.innerHTML = `
+                    <td class="py-3 font-semibold text-gray-400">${index + 1}</td>
+                    <td class="py-3 font-medium">${user.username}</td>
+                    <td class="py-3 text-right font-bold text-blue-600">${user.rating}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+    </script>
+</body>
+</html>
